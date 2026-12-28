@@ -1,0 +1,44 @@
+name: OMNI repeated export
+on:
+  push:
+    branches: [ci/omni-3bba757]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3bba757c4b3022bbd30ab25cbf04424325a8fc98
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e '.[tests]' pre-commit
+      - run: python -m pytest -q --remote-data -m remote_data
+      - name: Compare missing samples through two ISTP exports of the real OMNI data
+        if: success() || failure()
+        run: |
+          python - <<'PY'
+          import numpy as np
+          from cdflib.xarray import cdf_to_xarray, xarray_to_cdf
+          def read(path):
+              return cdf_to_xarray(path, fillval_to_nan=True)
+          def masks(data):
+              return {k: np.isnan(v.values).copy() for k,v in data.data_vars.items()
+                      if v.dtype.kind == 'f' and 'FILLVAL' in v.attrs and np.isnan(v.values).any()}
+          d = read('omni_hro2_1min_20151001_v01.cdf')
+          start = masks(d)
+          assert start
+          for path in ['one.cdf','two.cdf']:
+              xarray_to_cdf(d,path,istp=True)
+              d = read(path)
+              for k,mask in start.items():
+                  np.testing.assert_array_equal(np.isnan(d[k].values),mask,err_msg=k)
+              print(path,len(start),sum(int(m.sum()) for m in start.values()))
+          PY
+      - if: success() || failure()
+        run: pre-commit run --files cdflib/xarray/{cdf_to_xarray,xarray_to_cdf}.py tests/test_xarray_reader_writer.py
