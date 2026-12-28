@@ -1,0 +1,37 @@
+name: FILLVAL second export
+on:
+  push:
+    branches: [ci/fillval-3bba757]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3bba757c4b3022bbd30ab25cbf04424325a8fc98
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e '.[tests]'
+      - name: Check repair and prove the previous writer fails the regression
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = 3bba757c4b3022bbd30ab25cbf04424325a8fc98
+          python -m pytest -q tests/test_xarray_reader_writer.py -k integer_fillval
+          git checkout HEAD^ -- cdflib/xarray/xarray_to_cdf.py
+          rc=0
+          python -m pytest -q tests/test_xarray_reader_writer.py -k integer_fillval_read_write > /tmp/old.log || rc=$?
+          tail -40 /tmp/old.log
+          test "$rc" = 1
+          grep 'FAILED .*test_integer_fillval_read_write' /tmp/old.log
+          git restore --source HEAD --staged --worktree cdflib/xarray/xarray_to_cdf.py
+          git diff --exit-code HEAD
+      - run: python -m pytest -q
